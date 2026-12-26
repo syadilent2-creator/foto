@@ -216,7 +216,7 @@ function draw(p,x,w,cut){
   vx.restore();
 }
 const pos={h:{x:390,y:900,s:1},g:{x:810,y:900,s:1}};
-let top='g',sel='h';
+let depan='g',sel='h';
 function place(p,q){
   if(!p.ready)return;
   const W=p.cut.width,H=p.cut.height,k=900/H*q.s;
@@ -231,7 +231,7 @@ async function loop(){
   }
   if(bg){
     backdrop();
-    if(duo)for(const r of top==='g'?['h','g']:['g','h'])place(person_of(r),pos[r]);
+    if(duo)for(const r of depan==='g'?['h','g']:['g','h'])place(person_of(r),pos[r]);
     else place(me,pos[sel=isHost?'h':'g']);
   }else{
     vx.fillStyle='#111';vx.fillRect(0,0,1200,900);
@@ -243,14 +243,14 @@ async function loop(){
 
 function send(m){if(conn&&conn.open)conn.send(m)}
 function link(t){$('link').textContent=t}
-function state(){if(isHost)send({t:'state',theme,bg:$('useBg').checked,pos,top})}
+function state(){if(isHost)send({t:'state',theme,bg:$('useBg').checked,pos,depan})}
 function lost(){duo=false;conn=null;link('Teman terputus.');if(isHost)$('shoot').disabled=true}
 function wire(c){
   conn=c;
   c.on('data',m=>{
     if(m.t==='pos'){pos[m.r]=m.q;return}
     if(isHost)return;
-    if(m.t==='state'){setTheme(m.theme);$('useBg').checked=m.bg;Object.assign(pos,m.pos);top=m.top}
+    if(m.t==='state'){setTheme(m.theme);$('useBg').checked=m.bg;Object.assign(pos,m.pos);depan=m.depan}
     if(m.t==='count')$('count').textContent=m.v;
     if(m.t==='new'){shots=[]}
     if(m.t==='shot'){
@@ -323,7 +323,7 @@ async function run(timer,total){
 
 // geser orang
 let grab=null;
-const point=e=>{const r=view.getBoundingClientRect();return{x:(e.clientX-r.left)*1200/r.width,y:(e.clientY-r.top)*900/r.height}};
+const point=e=>{const r=view.getBoundingClientRect();return{x:(e.clientX-r.left)*1200/r.width,y:(e.clientY-r.depan)*900/r.height}};
 const moved=()=>send({t:'pos',r:sel,q:pos[sel]});
 view.onpointerdown=e=>{
   const p=point(e);
@@ -336,7 +336,7 @@ view.onpointermove=e=>{
 };
 view.onpointerup=view.onpointercancel=()=>grab=null;
 $('size').oninput=()=>{pos[sel].s=+$('size').value;moved()};
-$('front').onclick=()=>{top=top==='g'?'h':'g';if(isHost)state();else say('Urutan depan/belakang diatur oleh pembuat ruang.')};
+$('front').onclick=()=>{depan=depan==='g'?'h':'g';if(isHost)state();else say('Urutan depan/belakang diatur oleh pembuat ruang.')};
 $('useBg').onchange=state;
 
 function render(){
