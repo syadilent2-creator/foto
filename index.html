@@ -36,6 +36,7 @@ canvas{display:block;width:100%;border-radius:10px}
 <header><h1>Beda tempat,<br>satu foto</h1><p>Bilik foto berdua. Gratis, tanpa pasang aplikasi.</p></header>
 
 <section class="box" id="lobby">
+  <div class="row"><input id="name" placeholder="Namamu" maxlength="20"></div>
   <div class="row"><button id="create">Buat ruang berdua</button><button id="solo">Foto di satu kamera</button></div>
   <div class="row"><input id="code" placeholder="Kode undangan" maxlength="6" size="14"><button id="join">Gabung</button></div>
 </section>
@@ -43,8 +44,9 @@ canvas{display:block;width:100%;border-radius:10px}
 
 <section id="booth" hidden>
   <div class="row" id="invite" hidden><b>Kode: <span id="roomCode"></span></b><button id="copy">Salin link</button></div>
-  <div class="row" id="ask" hidden>Ada yang mau gabung.<button id="accept">Terima</button><button id="reject">Tolak</button></div>
+  <div class="row" id="ask" hidden><b id="who"></b> mau gabung.<button id="accept">Terima</button><button id="reject">Tolak</button></div>
   <p id="link" role="status" style="text-align:center;font-weight:800"></p>
+  <div class="row"><button id="kick" hidden>Keluarkan teman</button></div>
   <div class="row" id="themes"></div>
   <div class="stage"><canvas id="view" width="1200" height="900"></canvas><div id="count"></div></div>
   <div class="row" id="filters" aria-label="Filter"></div>
@@ -85,6 +87,8 @@ const R='standard.relay.metered.ca';
 const ICE=[{urls:'stun:stun.relay.metered.ca:80'},
   ...['turn:'+R+':80','turn:'+R+':80?transport=tcp','turn:'+R+':443','turns:'+R+':443?transport=tcp'].map(urls=>({urls,...AUTH}))];
 const $=id=>document.getElementById(id);
+let friend='Teman',call0,got,tick=0,last=0;
+const myName=()=>$('name').value.trim()||(isHost?'Pembuat ruang':'Teman');
 const PREFIX='duafoto-v1-';
 const view=$('view'),vx=view.getContext('2d');
 let stream,loading=false,peer,conn,pending,isHost=true,duo=false,busy=false,shots=[],bgImg,seg,target,started=false;
@@ -109,7 +113,7 @@ function camError(e){
 async function camera(){
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw{name:'NoMedia'};
   if(!stream)try{
-    stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:960},height:{ideal:720},facingMode:'user'},audio:false});
+    stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:960},facingMode:'user'},audio:false});
   }catch(e){
     if(e.name==='NotAllowedError')throw e;
     stream=await navigator.mediaDevices.getUserMedia({video:true,audio:false});
@@ -215,13 +219,13 @@ function box(src,w,h,r){
 const canvas=(w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c};
 
 // guided filter: tepi mask mengikuti tepi asli foto (rambut, bahu)
-function cutout(p){
-  const W=p.v.videoWidth,H=p.v.videoHeight,w=320,h=Math.round(w*H/W),N=w*h;
+function cutout(p,still){
+  const vid=still||p.v,vw=vid.videoWidth||vid.width,vh=vid.videoHeight||vid.height,sc=still?1:Math.min(1,480/vh),W=Math.round(vw*sc),H=Math.round(vh*sc),w=256,h=Math.round(w*H/W),N=w*h;
   p.small=p.small||canvas(w,h);p.small.width=w;p.small.height=h;
-  const sx=p.small.getContext('2d',{willReadFrequently:true});sx.drawImage(p.v,0,0,w,h);
+  const sx=p.small.getContext('2d',{willReadFrequently:true});sx.drawImage(vid,0,0,w,h);
   let mask;
   seg.segment(p.small,r=>{mask=r.confidenceMasks[0].getAsFloat32Array().map(v=>1-v)});
-  if(p.prev&&p.prev.length===N)for(let i=0;i<N;i++){
+  if(!still&&p.prev&&p.prev.length===N)for(let i=0;i<N;i++){
     const d=Math.abs(mask[i]-p.prev[i]),k=d>.3?1:.55; // redam kedip, gerakan tetap responsif
     mask[i]=p.prev[i]+(mask[i]-p.prev[i])*k;
   }
@@ -238,7 +242,7 @@ function cutout(p){
   for(let i=0;i<N;i++){A[i]=(mIP[i]-mI[i]*mP[i])/(mII[i]-mI[i]*mI[i]+.001);B[i]=mP[i]-A[i]*mI[i]}
   const a=box(A,w,h,5),b=box(B,w,h,5),cut=+$('edge').value;
   const c=p.cut;if(c.width!==W||c.height!==H){c.width=W;c.height=H}
-  const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(p.v,0,0,W,H);
+  const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(vid,0,0,W,H);
   const img=x.getImageData(0,0,W,H),d=img.data;
   for(let y=0;y<H;y++){
     const row=Math.floor(y*h/H)*w;
@@ -260,10 +264,10 @@ const person_of=r=>(r==='h')===isHost?me:mate;
 // lapisan satu orang: potongan latar, atau foto bertepi lembut bila latar tidak diganti
 function layer(p){
   if($('useBg').checked&&p.ready)return p.cut;
-  const W=p.v.videoWidth,H=p.v.videoHeight;if(!W)return null;
+  const v=p.still||p.v,W=v.videoWidth||v.width,H=v.videoHeight||v.height;if(!W)return null;
   const w=Math.round(Math.min(W,H*.75)),c=p.soft||(p.soft=document.createElement('canvas'));
   c.width=w;c.height=H;const x=c.getContext('2d');
-  x.drawImage(p.v,(W-w)/2,0,w,H,0,0,w,H);
+  x.drawImage(v,(W-w)/2,0,w,H,0,0,w,H);
   const g=x.createLinearGradient(0,0,w,0);
   [[0,0],[.16,1],[.84,1],[1,0]].forEach(a=>g.addColorStop(a[0],'rgba(0,0,0,'+a[1]+')'));
   x.globalCompositeOperation='destination-in';x.fillStyle=g;x.fillRect(0,0,w,H);
@@ -286,28 +290,65 @@ function compose(){
     const g=vx.createLinearGradient(0,740,0,900);g.addColorStop(0,'#0000');g.addColorStop(1,'#0008');vx.fillStyle=g;vx.fillRect(0,740,1200,160);
   }
 }
-async function loop(){
+function paint(){compose();decorate(vx,1200,900,THEMES[theme][3],80)}
+function loop(t){
+  requestAnimationFrame(loop);
+  if(t-last<60)return;last=t||0;
+  if(!isHost){ // tamu tidak memproses apa pun: tampilkan hasil gabungan dari pembuat ruang
+    if(duo)vx.drawImage(mate.v,0,0,1200,900);
+    else{vx.fillStyle='#111';vx.fillRect(0,0,1200,900);if(me.v.videoWidth)vx.drawImage(me.v,0,0,1200,900)}
+    return;
+  }
   if($('useBg').checked){
     initSeg();
-    if(seg)for(const p of duo?[me,mate]:[me])if(p.v.videoWidth)try{cutout(p)}catch(e){p.ready=false}
+    const list=duo?[me,mate]:[me],p=list[tick++%list.length]; // bergantian supaya ringan
+    if(seg&&p.v.videoWidth)try{cutout(p)}catch(e){p.ready=false}
   }
-  compose();
-  decorate(vx,1200,900,THEMES[theme][3],80);
-  requestAnimationFrame(loop);
+  paint();
+}
+
+// jepretan asli dari kamera, bukan dari video yang sudah dikompres
+function still(v){const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);return c}
+function askStill(){
+  return new Promise(res=>{
+    const end=setTimeout(()=>{got=null;res(null)},8000);
+    got=i=>{clearTimeout(end);got=null;res(i)};send({t:'snap'});
+  });
+}
+function takeShot(remote){
+  const list=duo?[me,mate]:[me];
+  me.still=still(me.v);if(duo)mate.still=remote||still(mate.v);
+  if($('useBg').checked&&seg)for(const p of list)try{cutout(p,p.still)}catch(e){p.ready=false}
+  paint();
+  const c=document.createElement('canvas');c.width=1200;c.height=900;c.getContext('2d').drawImage(view,0,0);
+  list.forEach(p=>{p.still=null;p.prev=null});
+  return c;
 }
 
 function send(m){if(conn&&conn.open)conn.send(m)}
 function link(t){$('link').textContent=t}
 function state(){if(isHost)send({t:'state',theme,bg:$('useBg').checked,pos,depan})}
-function lost(){duo=false;conn=null;link('Teman terputus.');if(isHost)$('shoot').disabled=true}
+function lost(){
+  if(!conn)return;duo=false;conn=null;mate.ready=false;$('kick').hidden=true;
+  link(friend+' keluar dari ruang.');if(isHost)$('shoot').disabled=true;
+}
+$('kick').onclick=()=>{
+  send({t:'kick'});const c=conn,k=call0;lost();link(friend+' sudah dikeluarkan.');
+  setTimeout(()=>{if(k)k.close();c.close()},500);
+};
 function wire(c){
   conn=c;
   c.on('data',m=>{
     if(m.t==='pos'){pos[m.r]=m.q;return}
+    if(m.t==='still'){const i=new Image();i.onload=()=>got&&got(i);i.src=m.d;return}
     if(isHost)return;
     if(m.t==='state'){setTheme(m.theme);$('useBg').checked=m.bg;Object.assign(pos,m.pos);depan=m.depan}
     if(m.t==='count')$('count').textContent=m.v;
     if(m.t==='new'){shots=[]}
+    if(m.t==='hello')friend=m.name;
+    if(m.t==='snap')send({t:'still',d:still(me.v).toDataURL('image/jpeg',.92)});
+    if(m.t==='style'){$('frame').value=m.frame;$('caption').value=m.caption;filt=m.filt;render()}
+    if(m.t==='kick'){link('Kamu dikeluarkan dari ruang.');duo=false;conn=null;peer.destroy()}
     if(m.t==='shot'){
       const i=new Image();
       i.onload=()=>{shots[m.n]=i;if(shots.filter(Boolean).length===m.total)done()};
@@ -318,11 +359,12 @@ function wire(c){
   c.on('close',lost);
 }
 function receive(call){
+  call0=call;
   const slow=setTimeout(()=>{if(!duo)link('Video teman tidak tersambung. Cek pengaturan TURN, atau coba WiFi yang sama.')},20000);
   call.on('stream',async s=>{
     clearTimeout(slow);
     mate.v.srcObject=s;await mate.v.play().catch(()=>{});
-    duo=true;link(isHost?'Teman tersambung. Tekan Mulai foto.':'Tersambung. Pembuat ruang yang akan memotret.');
+    duo=true;link('✅ '+friend+' sudah bergabung. '+(isHost?'Tekan Mulai foto.':'Dia yang akan memotret.'));$('kick').hidden=!isHost;
     if(isHost){$('shoot').disabled=false;state()}
   });
   call.on('close',lost);
@@ -338,24 +380,27 @@ async function host(){
   peer.on('open',()=>{$('roomCode').textContent=code;$('invite').hidden=false;say('Kirim link ke temanmu.');link('Menunggu teman. Tombol foto aktif setelah tersambung.');$('shoot').disabled=true});
   peer.on('connection',c=>{
     if(duo||pending)return c.on('open',()=>{c.send({t:'no'});setTimeout(()=>c.close(),500)});
-    pending=c;$('ask').hidden=false;link('Teman menunggu. Tekan Terima.');$('ask').scrollIntoView({block:'center'});
+    pending=c;$('who').textContent=(c.metadata&&c.metadata.name)||'Teman';$('ask').hidden=false;link('Teman menunggu. Tekan Terima.');$('ask').scrollIntoView({block:'center'});
   });
   peer.on('error',fail);
 }
 $('accept').onclick=()=>{
-  $('ask').hidden=true;wire(pending);
-  receive(peer.call(pending.peer,stream));pending=null;
+  let c0;$('ask').hidden=true;wire(pending);
+  friend=(pending.metadata&&pending.metadata.name)||'Teman';
+  c0=pending;c0.on('open',()=>send({t:'hello',name:myName()}));if(c0.open)send({t:'hello',name:myName()});
+  receive(peer.call(pending.peer,view.captureStream(20)));pending=null;
 };
 $('reject').onclick=()=>{$('ask').hidden=true;pending.send({t:'no'});const c=pending;pending=null;setTimeout(()=>c.close(),500)};
 
 async function join(){
   const code=$('code').value.trim().toUpperCase();
   if(code.length!==6)return say('Masukkan 6 huruf kode undangan.');
-  try{await camera()}catch(e){return camError(e)}
-  isHost=false;peer=new Peer(peerOpts());
-  ['shoot','timer','total','themes','useBg','bgFile'].forEach(id=>{const e=$(id);(e.closest('label')||e).hidden=true});
+  isHost=false;
+  try{await camera()}catch(e){isHost=true;return camError(e)}
+  peer=new Peer(peerOpts());
+  ['shoot','timer','total','themes','filters','useBg','bgFile','match','edge','front','reset','frame','caption'].forEach(id=>{const e=$(id);(e.closest('label')||e).hidden=true});
   link('Menyambungkan ke ruang...');
-  peer.on('open',()=>{wire(peer.connect(PREFIX+code));link('Menunggu diterima pembuat ruang...')});
+  peer.on('open',()=>{wire(peer.connect(PREFIX+code,{metadata:{name:myName()}}));link('Menunggu diterima pembuat ruang...')});
   peer.on('call',call=>{call.answer(stream);receive(call)});
   peer.on('error',fail);
 }
@@ -368,8 +413,8 @@ async function run(timer,total){
   for(let n=0;n<total;n++){
     for(let s=timer;s>0;s--){count(s);await wait(1000)}
     count('');
-    const c=document.createElement('canvas');c.width=1200;c.height=900;
-    c.getContext('2d').drawImage(view,0,0);shots.push(c);
+    const remote=duo?await askStill():null;
+    const c=takeShot(remote);shots.push(c);
     send({t:'shot',n,total,d:c.toDataURL('image/jpeg',.92)});
     await wait(700);
   }
@@ -389,7 +434,7 @@ function hit(r,pt){
 function limit(r){
   const p=person_of(r),q=pos[r],c=p.src;if(!c)return;
   const off=$('useBg').checked&&p.ready?-(p.cx-.5)*c.width*900/c.height*q.s:0; // letak badan di dalam video
-  q.x=Math.max(100-off,Math.min(1100-off,q.x));q.y=Math.max(650,Math.min(1200,q.y));
+  q.x=Math.max(100-off,Math.min(1100-off,q.x));q.y=Math.max(900,Math.min(1200,q.y));
 }
 view.onpointerdown=e=>{
   const pt=point(e),list=roles().slice().reverse();
@@ -417,6 +462,7 @@ $('useBg').onchange=state;
 
 function render(){
   if(!shots.length)return;
+  if(isHost)send({t:'style',frame:$('frame').value,caption:$('caption').value,filt});
   const c=$('strip'),x=c.getContext('2d');
   c.width=1280;c.height=40+shots.length*940+180;
   x.fillStyle=$('frame').value;x.fillRect(0,0,c.width,c.height);
@@ -455,7 +501,7 @@ $('copy').onclick=()=>{
 };
 $('save').onclick=()=>{const a=document.createElement('a');a.download='duafoto.png';a.href=$('strip').toDataURL('image/png');a.click()};
 const q=new URLSearchParams(location.search).get('ruang');
-if(q){$('code').value=q;join()}
+if(q){$('code').value=q;$('status').textContent='Isi namamu, lalu tekan Gabung.'}
 </script>
 </body>
 </html>
