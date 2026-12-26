@@ -21,7 +21,7 @@ button{cursor:pointer}
 button.main,#shoot,#save,#create{background:#fff;color:#1b0f2e;font-weight:800;border-color:#fff}
 button:disabled{opacity:.45}
 :focus-visible{outline:3px solid var(--a2)}
-#themes button[aria-pressed=true]{background:var(--a);border-color:var(--a2);box-shadow:0 0 0 2px var(--a2)}
+#themes button[aria-pressed=true],#filters button[aria-pressed=true]{background:var(--a);border-color:var(--a2);box-shadow:0 0 0 2px var(--a2)}
 .stage{position:relative;margin-top:14px;padding:10px;background:#fff;border-radius:18px;box-shadow:0 18px 50px #000a}
 canvas{display:block;width:100%;border-radius:10px}
 #view{background:#000;touch-action:none;cursor:grab}
@@ -47,6 +47,7 @@ canvas{display:block;width:100%;border-radius:10px}
   <p id="link" role="status" style="text-align:center;font-weight:800"></p>
   <div class="row" id="themes"></div>
   <div class="stage"><canvas id="view" width="1200" height="900"></canvas><div id="count"></div></div>
+  <div class="row" id="filters" aria-label="Filter"></div>
   <div class="row">
     <select id="timer" aria-label="Hitung mundur"><option value="3">3 detik</option><option value="5">5 detik</option><option value="10">10 detik</option></select>
     <select id="total" aria-label="Jumlah foto"><option>1</option><option>2</option><option selected>3</option><option>4</option></select>
@@ -55,6 +56,8 @@ canvas{display:block;width:100%;border-radius:10px}
   <div class="row">
     <label>Ukuran <input type="range" id="size" min="0.6" max="1.6" step="0.05" value="1"></label>
     <button id="front">Tukar depan/belakang</button>
+    <button id="reset">Atur ulang</button>
+    <label><input type="checkbox" id="match" checked> Satukan warna</label>
   </div>
   <p style="text-align:center">Geser orang di foto untuk mengatur posisi.</p>
   <div class="row">
@@ -68,7 +71,6 @@ canvas{display:block;width:100%;border-radius:10px}
   <canvas id="strip"></canvas>
   <div class="row">
     <label>Bingkai <input type="color" id="frame" value="#fff4f8"></label>
-    <select id="filter" aria-label="Filter"><option value="none">Warna asli</option><option value="grayscale(1)">Hitam putih</option><option value="sepia(.6)">Sepia</option><option value="saturate(1.5) contrast(1.1)">Cerah</option></select>
     <input id="caption" placeholder="Tulisan di foto" maxlength="30">
     <button id="save">Simpan foto</button>
   </div>
@@ -123,25 +125,71 @@ async function camera(){
   if(!started){started=true;loop()}
 }
 
-// tema: nama, warna halaman, gradasi latar, hiasan, bingkai, judul
+// tema: nama, warna, gradasi langit, hiasan, bingkai, judul, pemandangan
 const THEMES={
-  aniv:['Anniversary','#c2185b',['#ff9ebb','#8e1b55'],['❤️','🌹','💕'],'#fff0f5','Happy anniversary'],
-  natal:['Natal','#b3202a',['#0f5b46','#06241c'],['❄️','🎄','🎁','⭐'],'#9e1b24','Merry Christmas'],
-  tahun:['Tahun Baru','#3b2a9e',['#1b1464','#05031a'],['🎆','✨','🎉','🥂'],'#14103a','Selamat Tahun Baru 2027'],
-  ultah:['Ulang Tahun','#7b3fe4',['#8fd3ff','#c59bff'],['🎈','🎂','🎉','🍭'],'#fff7d6','Happy birthday'],
-  polos:['Studio','#2541c4',['#f2f2f2','#b9bcc7'],[],'#ffffff','']
+ aniv:['Anniversary','#c2185b',['#ffb3c8','#7a1248'],['❤️','🌹','💕'],'#fff0f5','Happy Anniversary','hearts'],
+ natal:['Natal','#b3202a',['#0b2450','#1d5c6b'],['🎄','🎁','⭐'],'#9e1b24','Merry Christmas','snow'],
+ tahun:['Tahun Baru','#3b2a9e',['#05031a','#2b1b6b'],['🎉','🥂','✨'],'#14103a','Selamat Tahun Baru 2027','city'],
+ ultah:['Ulang Tahun','#7b3fe4',['#8fd3ff','#d7a8ff'],['🎈','🎂','🎉'],'#fff7d6','Happy Birthday','party'],
+ senja:['Pantai Senja','#e2643a',['#ffcf6e','#d94f70'],['🌴','🐚','🌺'],'#ffe8cc','Senja Berdua','beach'],
+ sakura:['Sakura','#d96c98',['#bfe3ff','#ffd6e5'],['🌸','🌷','🦋'],'#ffe3ee','Musim Semi','petals'],
+ angkasa:['Luar Angkasa','#4b3fbf',['#03020f','#2a1458'],['🚀','🪐','🌙'],'#0d0a24','Sampai ke Bulan','space'],
+ wisuda:['Wisuda','#1f3a68',['#f4e7c3','#8a6d3b'],['🎓','📜','🏆'],'#14264a','Selamat Wisuda','party'],
+ lebaran:['Lebaran','#0f7a55',['#06372b','#1c8a63'],['🌙','🏮','✨'],'#f3e3a8','Selamat Lebaran','space'],
+ polos:['Studio','#2541c4',['#f2f2f2','#aab0c0'],[],'#ffffff','','none']
 };
 let theme='aniv';
+const scenes={};
+function makeScene(k){
+  const c=document.createElement('canvas');c.width=1200;c.height=900;
+  const x=c.getContext('2d'),t=THEMES[k],kind=t[6];
+  let n=7;const r=(a,b)=>{n=(n*16807)%2147483647;return a+n/2147483647*(b-a)};
+  const fill=(col,draw)=>{x.fillStyle=col;x.beginPath();draw();x.fill()};
+  const dot=(px,py,rad,col)=>fill(col,()=>x.arc(px,py,rad,0,7));
+  const emoji=(e,px,py,size)=>{x.font=size+'px serif';x.textAlign='center';x.fillStyle='#000';x.fillText(e,px,py)};
+  const g=x.createLinearGradient(0,0,0,900);g.addColorStop(0,t[2][0]);g.addColorStop(1,t[2][1]);x.fillStyle=g;x.fillRect(0,0,1200,900);
+  if(kind==='hearts')for(let i=0;i<55;i++){const a=r(0,1200),b=r(0,900);dot(a,b,r(8,45),'rgba(255,255,255,'+r(.05,.22)+')');if(i%5===0){x.globalAlpha=.6;emoji('💗',a,b,r(30,70));x.globalAlpha=1}}
+  if(kind==='snow'){
+    dot(980,150,70,'#fdf3c4');
+    for(let i=0;i<14;i++){const a=i*95+r(-30,30),h=r(180,330);for(let j=0;j<3;j++)fill(i%2?'#0d3b35':'#12493f',()=>{const y=820-j*h*.25;x.moveTo(a,y-h*.5);x.lineTo(a+90-j*18,y);x.lineTo(a-90+j*18,y)})}
+    fill('#eef6ff',()=>{x.moveTo(0,800);x.quadraticCurveTo(350,720,700,810);x.quadraticCurveTo(950,860,1200,780);x.lineTo(1200,900);x.lineTo(0,900)});
+    for(let i=0;i<180;i++)dot(r(0,1200),r(0,900),r(1,5),'#ffffffcc');
+  }
+  if(kind==='city'){
+    for(let f=0;f<7;f++){const a=r(80,1120),b=r(70,380),col='hsl('+r(0,360)+',95%,65%)',R=r(70,150);for(let i=0;i<28;i++)for(let j=.4;j<=1;j+=.2)dot(a+Math.cos(i/28*6.283)*R*j,b+Math.sin(i/28*6.283)*R*j,j*5,col)}
+    for(let a=0;a<1200;){const w=r(60,130),h=r(150,360);x.fillStyle='#0a0820';x.fillRect(a,900-h,w,h);for(let y=920-h;y<880;y+=34)for(let i=a+10;i<a+w-12;i+=26)if(r(0,1)>.55){x.fillStyle='#ffd76a';x.fillRect(i,y,10,14)}a+=w+4}
+  }
+  if(kind==='party'){
+    for(let i=0;i<170;i++){x.save();x.translate(r(0,1200),r(0,900));x.rotate(r(0,6));x.fillStyle='hsl('+r(0,360)+',85%,60%)';x.fillRect(0,0,r(8,18),r(4,9));x.restore()}
+    for(let i=0;i<10;i++)emoji('🎈',i<5?r(20,230):r(970,1180),r(120,780),r(90,170));
+  }
+  if(kind==='beach'){
+    dot(600,470,130,'#fff1a8');
+    fill('#2f6f9f',()=>x.rect(0,560,1200,340));
+    for(let i=0;i<60;i++){x.fillStyle='#ffe9a866';x.fillRect(r(0,1200),r(575,760),r(30,120),4)}
+    fill('#e9bd7c',()=>{x.moveTo(0,790);x.quadraticCurveTo(600,720,1200,800);x.lineTo(1200,900);x.lineTo(0,900)});
+    emoji('🌴',110,780,330);emoji('🌴',1100,800,290);
+  }
+  if(kind==='petals'){
+    for(const a of [[0,0],[1200,0]])for(let i=0;i<130;i++)dot(a[0]+r(-260,260),a[1]+r(-60,230),r(10,30),'hsl('+r(335,350)+',90%,'+r(75,88)+'%)');
+    fill('#9ccc7a',()=>{x.moveTo(0,780);x.quadraticCurveTo(500,690,1200,790);x.lineTo(1200,900);x.lineTo(0,900)});
+    for(let i=0;i<70;i++)emoji('🌸',r(0,1200),r(100,900),r(14,34));
+  }
+  if(kind==='space'){
+    for(let i=0;i<260;i++)dot(r(0,1200),r(0,900),r(.6,2.8),'#ffffff'+(i%3?'99':'ff'));
+    emoji(k==='lebaran'?'🌙':'🪐',1040,230,190);
+    if(k==='lebaran'){for(let i=0;i<8;i++){const a=90+i*145;x.fillStyle='#f3d77a';x.fillRect(a,0,2,60+i%3*40);emoji('🏮',a,120+i%3*40,70)}emoji('🕌',600,890,300)}else emoji('🌍',160,820,230);
+  }
+  return c;
+}
 function decorate(x,w,h,icons,size){
-  if(!icons.length)return;
-  x.save();x.font=size+'px serif';x.textAlign='center';x.textBaseline='middle';
-  [[.06,.08],[.17,.2],[.94,.09],[.83,.19],[.05,.45],[.95,.5],[.07,.9],[.93,.88]].forEach((p,i)=>x.fillText(icons[i%icons.length],p[0]*w,p[1]*h));
+  x.save();x.font=size+'px serif';x.textAlign='center';x.textBaseline='middle';x.fillStyle='#000';
+  if(icons.length)[[.05,.07],[.95,.07],[.05,.93],[.95,.93]].forEach((p,i)=>x.fillText(icons[i%icons.length],p[0]*w,p[1]*h));
   x.restore();
 }
 function backdrop(){
   if(bgImg){const k=Math.max(1200/bgImg.width,900/bgImg.height);vx.drawImage(bgImg,(1200-bgImg.width*k)/2,(900-bgImg.height*k)/2,bgImg.width*k,bgImg.height*k);return}
-  const t=THEMES[theme],g=vx.createRadialGradient(600,350,50,600,450,800);
-  g.addColorStop(0,t[2][0]);g.addColorStop(1,t[2][1]);vx.fillStyle=g;vx.fillRect(0,0,1200,900);
+  vx.drawImage(scenes[theme]=scenes[theme]||makeScene(theme),0,0);
 }
 function setTheme(k){
   theme=k;const t=THEMES[k];
@@ -185,6 +233,12 @@ function cutout(p){
   }
   p.prev=mask;
   const px=sx.getImageData(0,0,w,h).data,I=new Float32Array(N),II=new Float32Array(N),IP=new Float32Array(N);
+  let sum=[0,0,0],tot=0,sx2=0;
+  for(let i=0;i<N;i++)if(mask[i]>.6){sum[0]+=px[i*4];sum[1]+=px[i*4+1];sum[2]+=px[i*4+2];sx2+=i%w;tot++}
+  const found=tot>N*.02;
+  p.mean=found?sum.map(v=>v/tot):null;p.cx=found?sx2/tot/w:.5;
+  const other=p===me?mate:me;
+  const gain=[0,1,2].map(c=>$('match').checked&&duo&&p.mean&&other.mean?Math.max(.8,Math.min(1.25,(p.mean[c]+other.mean[c])/2/p.mean[c])):1);
   for(let i=0;i<N;i++){I[i]=(px[i*4]*.3+px[i*4+1]*.6+px[i*4+2]*.1)/255;II[i]=I[i]*I[i];IP[i]=I[i]*mask[i]}
   const mI=box(I,w,h,5),mP=box(mask,w,h,5),mII=box(II,w,h,5),mIP=box(IP,w,h,5),A=new Float32Array(N),B=new Float32Array(N);
   for(let i=0;i<N;i++){A[i]=(mIP[i]-mI[i]*mP[i])/(mII[i]-mI[i]*mI[i]+.001);B[i]=mP[i]-A[i]*mI[i]}
@@ -199,45 +253,52 @@ function cutout(p){
       const q=a[j]*(d[i]*.3+d[i+1]*.6+d[i+2]*.1)/255+b[j];
       let t=(q-cut+.15)/.3;t=t<0?0:t>1?1:t;
       d[i+3]=255*t*t*(3-2*t);
+      d[i]*=gain[0];d[i+1]*=gain[1];d[i+2]*=gain[2];
     }
   }
-  x.putImageData(img,0,0);p.ready=true;
+  x.putImageData(img,0,0);p.ready=found;
 }
 
 // gambar satu orang ke area x..x+w, dicerminkan, dipotong tengah
-function draw(p,x,w,cut){
-  const src=cut&&p.ready?p.cut:p.v;
-  const sw=src.videoWidth||src.width,sh=src.videoHeight||src.height;
-  if(!sw)return;
-  const k=Math.max(w/sw,900/sh);
-  vx.save();vx.beginPath();vx.rect(x,0,w,900);vx.clip();
-  vx.translate(x+w/2,900);vx.scale(-1,1);
-  vx.drawImage(src,-sw*k/2,-sh*k,sw*k,sh*k);
-  vx.restore();
-}
-const pos={h:{x:390,y:900,s:1},g:{x:810,y:900,s:1}};
+const pos={h:{x:370,y:900,s:1},g:{x:830,y:900,s:1}};
 let depan='g',sel='h';
-function place(p,q){
-  if(!p.ready)return;
-  const W=p.cut.width,H=p.cut.height,k=900/H*q.s;
-  vx.save();vx.translate(q.x,q.y);vx.scale(-1,1);vx.drawImage(p.cut,-W*k/2,-H*k,W*k,H*k);vx.restore();
-}
 const person_of=r=>(r==='h')===isHost?me:mate;
+// lapisan satu orang: potongan latar, atau foto bertepi lembut bila latar tidak diganti
+function layer(p){
+  if($('useBg').checked&&p.ready)return p.cut;
+  const W=p.v.videoWidth,H=p.v.videoHeight;if(!W)return null;
+  const w=Math.round(Math.min(W,H*.75)),c=p.soft||(p.soft=document.createElement('canvas'));
+  c.width=w;c.height=H;const x=c.getContext('2d');
+  x.drawImage(p.v,(W-w)/2,0,w,H,0,0,w,H);
+  const g=x.createLinearGradient(0,0,w,0);
+  [[0,0],[.16,1],[.84,1],[1,0]].forEach(a=>g.addColorStop(a[0],'rgba(0,0,0,'+a[1]+')'));
+  x.globalCompositeOperation='destination-in';x.fillStyle=g;x.fillRect(0,0,w,H);
+  return c;
+}
+function place(r){
+  const p=person_of(r),q=pos[r],src=layer(p);if(!src)return;
+  p.src=src;const k=900/src.height*q.s;
+  vx.save();vx.translate(q.x,q.y);vx.scale(-1,1);
+  if($('useBg').checked){vx.shadowColor='#0007';vx.shadowBlur=30}
+  vx.drawImage(src,-src.width*k/2,-src.height*k,src.width*k,src.height*k);vx.restore();
+}
+const roles=()=>duo?(depan==='g'?['h','g']:['g','h']):[isHost?'h':'g'];
+function compose(){
+  const t=THEMES[theme];
+  if($('useBg').checked)backdrop();else{vx.fillStyle=t[2][1];vx.fillRect(0,0,1200,900)}
+  roles().forEach(place);
+  if($('match').checked){
+    vx.save();vx.globalCompositeOperation='soft-light';vx.globalAlpha=.22;vx.fillStyle=t[1];vx.fillRect(0,0,1200,900);vx.restore();
+    const g=vx.createLinearGradient(0,740,0,900);g.addColorStop(0,'#0000');g.addColorStop(1,'#0008');vx.fillStyle=g;vx.fillRect(0,740,1200,160);
+  }
+}
 async function loop(){
-  const bg=$('useBg').checked,people=duo?(isHost?[me,mate]:[mate,me]):[me];
-  if(bg){
+  if($('useBg').checked){
     initSeg();
-    if(seg)for(const p of people)if(p.v.videoWidth)try{cutout(p)}catch(e){p.ready=false}
+    if(seg)for(const p of duo?[me,mate]:[me])if(p.v.videoWidth)try{cutout(p)}catch(e){p.ready=false}
   }
-  if(bg){
-    backdrop();
-    if(duo)for(const r of depan==='g'?['h','g']:['g','h'])place(person_of(r),pos[r]);
-    else place(me,pos[sel=isHost?'h':'g']);
-  }else{
-    vx.fillStyle='#111';vx.fillRect(0,0,1200,900);
-    people.forEach((p,i)=>draw(p,i*1200/people.length,1200/people.length,false));
-  }
-  decorate(vx,1200,900,THEMES[theme][3],70);
+  compose();
+  decorate(vx,1200,900,THEMES[theme][3],80);
   requestAnimationFrame(loop);
 }
 
@@ -321,21 +382,42 @@ async function run(timer,total){
   busy=false;$('shoot').disabled=false;done();
 }
 
-// geser orang
+// geser orang: pilih yang benar-benar disentuh
 let grab=null;
-const point=e=>{const r=view.getBoundingClientRect();return{x:(e.clientX-r.left)*1200/r.width,y:(e.clientY-r.depan)*900/r.height}};
+const point=e=>{const r=view.getBoundingClientRect();return{x:(e.clientX-r.left)*1200/r.width,y:(e.clientY-r.top)*900/r.height}};
 const moved=()=>send({t:'pos',r:sel,q:pos[sel]});
+function hit(r,pt){
+  const c=person_of(r).src,q=pos[r];if(!c)return false;
+  const k=900/c.height*q.s,x=Math.floor(c.width/2-(pt.x-q.x)/k),y=Math.floor(c.height+(pt.y-q.y)/k);
+  if(x<0||y<0||x>=c.width||y>=c.height)return false;
+  return c.getContext('2d').getImageData(x,y,1,1).data[3]>60;
+}
+function limit(r){
+  const p=person_of(r),q=pos[r],c=p.src;if(!c)return;
+  const off=$('useBg').checked&&p.ready?-(p.cx-.5)*c.width*900/c.height*q.s:0; // letak badan di dalam video
+  q.x=Math.max(100-off,Math.min(1100-off,q.x));q.y=Math.max(650,Math.min(1200,q.y));
+}
 view.onpointerdown=e=>{
-  const p=point(e);
-  if(duo)sel=Math.abs(p.x-pos.h.x)<Math.abs(p.x-pos.g.x)?'h':'g';
-  grab={dx:pos[sel].x-p.x,dy:pos[sel].y-p.y};$('size').value=pos[sel].s;view.setPointerCapture(e.pointerId);
+  const pt=point(e),list=roles().slice().reverse();
+  sel=list.find(r=>hit(r,pt))||list.sort((a,b)=>Math.abs(pt.x-pos[a].x)-Math.abs(pt.x-pos[b].x))[0];
+  grab={dx:pos[sel].x-pt.x,dy:pos[sel].y-pt.y};$('size').value=pos[sel].s;view.setPointerCapture(e.pointerId);
 };
 view.onpointermove=e=>{
-  if(!grab)return;const p=point(e),q=pos[sel];
-  q.x=Math.max(0,Math.min(1200,p.x+grab.dx));q.y=Math.max(500,Math.min(1300,p.y+grab.dy));moved();
+  if(!grab)return;const pt=point(e);
+  pos[sel].x=pt.x+grab.dx;pos[sel].y=pt.y+grab.dy;limit(sel);moved();
 };
 view.onpointerup=view.onpointercancel=()=>grab=null;
-$('size').oninput=()=>{pos[sel].s=+$('size').value;moved()};
+function resize(v){pos[sel].s=Math.max(.5,Math.min(1.7,v));$('size').value=pos[sel].s;limit(sel);moved()}
+$('size').oninput=()=>resize(+$('size').value);
+view.onwheel=e=>{e.preventDefault();resize(pos[sel].s-Math.sign(e.deltaY)*.05)};
+$('reset').onclick=()=>{Object.assign(pos.h,{x:370,y:900,s:1});Object.assign(pos.g,{x:830,y:900,s:1});$('size').value=1;for(const r of 'hg'){sel=r;moved()}};
+const FILTERS={'Asli':'none','Cerah':'brightness(1.08) saturate(1.35)','Glow':'brightness(1.15) contrast(.92) saturate(1.1)','Hangat':'sepia(.25) saturate(1.4)','Sejuk':'hue-rotate(-12deg) saturate(1.15) brightness(1.05)','Vintage':'sepia(.45) contrast(.9) brightness(1.08)','Film':'contrast(1.2) saturate(.8) sepia(.15)','Pastel':'saturate(.75) brightness(1.18) contrast(.88)','Pink':'sepia(.3) hue-rotate(-30deg) saturate(1.5)','Dramatis':'contrast(1.4) brightness(.92)','Hitam putih':'grayscale(1)','Noir':'grayscale(1) contrast(1.5) brightness(.9)','Sepia':'sepia(.8)'};
+let filt='none';
+for(const k in FILTERS){
+  const b=document.createElement('button');b.textContent=k;b.setAttribute('aria-pressed',k==='Asli');
+  b.onclick=()=>{filt=FILTERS[k];view.style.filter=filt;[...$('filters').children].forEach(o=>o.setAttribute('aria-pressed',o===b));render()};
+  $('filters').append(b);
+}
 $('front').onclick=()=>{depan=depan==='g'?'h':'g';if(isHost)state();else say('Urutan depan/belakang diatur oleh pembuat ruang.')};
 $('useBg').onchange=state;
 
@@ -344,7 +426,7 @@ function render(){
   const c=$('strip'),x=c.getContext('2d');
   c.width=1280;c.height=40+shots.length*940+180;
   x.fillStyle=$('frame').value;x.fillRect(0,0,c.width,c.height);
-  x.filter=$('filter').value;
+  x.filter=filt;
   shots.forEach((s,i)=>x.drawImage(s,40,40+i*940));
   x.filter='none';
   const h=$('frame').value;
@@ -372,7 +454,7 @@ $('bgFile').onchange=e=>{
   const f=e.target.files[0];if(!f)return;
   const i=new Image();i.onload=()=>bgImg=i;i.src=URL.createObjectURL(f);
 };
-['frame','filter','caption'].forEach(id=>$(id).oninput=render);
+['frame','caption'].forEach(id=>$(id).oninput=render);
 $('copy').onclick=()=>{
   const link=location.href.split('?')[0]+'?ruang='+$('roomCode').textContent;
   navigator.clipboard.writeText(link).then(()=>say('Link disalin.'),()=>say(link));
