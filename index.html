@@ -24,7 +24,7 @@ button:disabled{opacity:.45}
 #themes button[aria-pressed=true]{background:var(--a);border-color:var(--a2);box-shadow:0 0 0 2px var(--a2)}
 .stage{position:relative;margin-top:14px;padding:10px;background:#fff;border-radius:18px;box-shadow:0 18px 50px #000a}
 canvas{display:block;width:100%;border-radius:10px}
-#view{background:#000}
+#view{background:#000;touch-action:none;cursor:grab}
 #count{position:absolute;inset:0;display:grid;place-items:center;font-size:9rem;font-weight:800;text-shadow:0 4px 24px #000;pointer-events:none}
 #strip{max-width:340px;margin:auto;box-shadow:0 18px 50px #000a;transform:rotate(-1deg)}
 #status{text-align:center}
@@ -44,6 +44,7 @@ canvas{display:block;width:100%;border-radius:10px}
 <section id="booth" hidden>
   <div class="row" id="invite" hidden><b>Kode: <span id="roomCode"></span></b><button id="copy">Salin link</button></div>
   <div class="row" id="ask" hidden>Ada yang mau gabung.<button id="accept">Terima</button><button id="reject">Tolak</button></div>
+  <p id="link" role="status" style="text-align:center;font-weight:800"></p>
   <div class="row" id="themes"></div>
   <div class="stage"><canvas id="view" width="1200" height="900"></canvas><div id="count"></div></div>
   <div class="row">
@@ -51,6 +52,11 @@ canvas{display:block;width:100%;border-radius:10px}
     <select id="total" aria-label="Jumlah foto"><option>1</option><option>2</option><option selected>3</option><option>4</option></select>
     <button id="shoot">Mulai foto</button>
   </div>
+  <div class="row">
+    <label>Ukuran <input type="range" id="size" min="0.6" max="1.6" step="0.05" value="1"></label>
+    <button id="front">Tukar depan/belakang</button>
+  </div>
+  <p style="text-align:center">Geser orang di foto untuk mengatur posisi.</p>
   <div class="row">
     <label><input type="checkbox" id="useBg" checked> Ganti latar</label>
     <label>Pangkas tepi <input type="range" id="edge" min="0.3" max="0.7" step="0.02" value="0.5"></label>
@@ -71,6 +77,10 @@ canvas{display:block;width:100%;border-radius:10px}
 
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script>
+// ===== ISI DUA BARIS INI (dari dashboard metered.ca) =====
+const TURN_APP='';  // nama app saja, tanpa .metered.live
+const TURN_KEY='';  // API key milik TURN credential
+// =========================================================
 const $=id=>document.getElementById(id);
 const PREFIX='duafoto-v1-';
 const view=$('view'),vx=view.getContext('2d');
@@ -80,6 +90,14 @@ const me=person(),mate=person();
 function person(){
   const v=document.createElement('video');v.muted=true;v.playsInline=true;
   return {v,cut:document.createElement('canvas'),ready:false};
+}
+async function peerOpts(){
+  if(!TURN_APP||!TURN_KEY)return {};
+  try{
+    const r=await fetch('https://'+TURN_APP+'.metered.live/api/v1/turn/credentials?apiKey='+TURN_KEY);
+    if(!r.ok)throw r.status;
+    return {config:{iceServers:await r.json()}};
+  }catch(e){say('Server TURN gagal dihubungi. Cek TURN_APP dan TURN_KEY.');return {}}
 }
 function say(t){$('status').textContent=t}
 function camError(e){
@@ -141,7 +159,7 @@ async function initSeg(){
     const files=await m.FilesetResolver.forVisionTasks(base+'/wasm');
     const make=delegate=>m.ImageSegmenter.createFromOptions(files,{baseOptions:{delegate,modelAssetPath:'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite'},runningMode:'IMAGE',outputConfidenceMasks:true,outputCategoryMask:false});
     seg=await make('GPU').catch(()=>make('CPU'));
-    say('Latar siap.');
+    if($('status').textContent.startsWith('Menyiapkan'))say('');
   }catch(e){say('Pemotong latar gagal dimuat. Muat ulang halaman, atau matikan Ganti latar.')}
 }
 
@@ -191,59 +209,82 @@ function draw(p,x,w,cut){
   const src=cut&&p.ready?p.cut:p.v;
   const sw=src.videoWidth||src.width,sh=src.videoHeight||src.height;
   if(!sw)return;
-  const s=Math.max(w/sw,900/sh);
+  const k=Math.max(w/sw,900/sh);
   vx.save();vx.beginPath();vx.rect(x,0,w,900);vx.clip();
   vx.translate(x+w/2,900);vx.scale(-1,1);
-  vx.drawImage(src,-sw*s/2,-sh*s,sw*s,sh*s);
+  vx.drawImage(src,-sw*k/2,-sh*k,sw*k,sh*k);
   vx.restore();
 }
-
+const pos={h:{x:390,y:900,s:1},g:{x:810,y:900,s:1}};
+let top='g',sel='h';
+function place(p,q){
+  if(!p.ready)return;
+  const W=p.cut.width,H=p.cut.height,k=900/H*q.s;
+  vx.save();vx.translate(q.x,q.y);vx.scale(-1,1);vx.drawImage(p.cut,-W*k/2,-H*k,W*k,H*k);vx.restore();
+}
+const person_of=r=>(r==='h')===isHost?me:mate;
 async function loop(){
   const bg=$('useBg').checked,people=duo?(isHost?[me,mate]:[mate,me]):[me];
   if(bg){
     initSeg();
     if(seg)for(const p of people)if(p.v.videoWidth)try{cutout(p)}catch(e){p.ready=false}
   }
-  if(bg)backdrop();else{vx.fillStyle='#111';vx.fillRect(0,0,1200,900)}
-  people.forEach((p,i)=>draw(p,i*1200/people.length,1200/people.length,bg));
+  if(bg){
+    backdrop();
+    if(duo)for(const r of top==='g'?['h','g']:['g','h'])place(person_of(r),pos[r]);
+    else place(me,pos[sel=isHost?'h':'g']);
+  }else{
+    vx.fillStyle='#111';vx.fillRect(0,0,1200,900);
+    people.forEach((p,i)=>draw(p,i*1200/people.length,1200/people.length,false));
+  }
   decorate(vx,1200,900,THEMES[theme][3],70);
   requestAnimationFrame(loop);
 }
 
 function send(m){if(conn&&conn.open)conn.send(m)}
+function link(t){$('link').textContent=t}
+function state(){if(isHost)send({t:'state',theme,bg:$('useBg').checked,pos,top})}
+function lost(){duo=false;conn=null;link('Teman terputus.');if(isHost)$('shoot').disabled=true}
 function wire(c){
   conn=c;
   c.on('data',m=>{
-    if(m.t==='theme'&&THEMES[m.v])setTheme(m.v);
-    if(m.t==='shoot')run(m.timer,m.total);
-    if(m.t==='no')say('Permintaan gabung ditolak.');
+    if(m.t==='pos'){pos[m.r]=m.q;return}
+    if(isHost)return;
+    if(m.t==='state'){setTheme(m.theme);$('useBg').checked=m.bg;Object.assign(pos,m.pos);top=m.top}
+    if(m.t==='count')$('count').textContent=m.v;
+    if(m.t==='new'){shots=[]}
+    if(m.t==='shot'){
+      const i=new Image();
+      i.onload=()=>{shots[m.n]=i;if(shots.filter(Boolean).length===m.total)done()};
+      i.src=m.d;
+    }
+    if(m.t==='no')link('Permintaan gabung ditolak.');
   });
-  c.on('close',()=>{duo=false;say('Teman keluar dari ruang.')});
+  c.on('close',lost);
 }
 function receive(call){
+  const slow=setTimeout(()=>{if(!duo)link('Video teman tidak tersambung. Cek pengaturan TURN, atau coba WiFi yang sama.')},20000);
   call.on('stream',async s=>{
+    clearTimeout(slow);
     mate.v.srcObject=s;await mate.v.play().catch(()=>{});
-    duo=true;say('Tersambung. Atur posisi, lalu tekan Mulai foto.');
+    duo=true;link(isHost?'Teman tersambung. Tekan Mulai foto.':'Tersambung. Pembuat ruang yang akan memotret.');
+    if(isHost){$('shoot').disabled=false;state()}
   });
+  call.on('close',lost);
 }
-function fail(e){
-  say(e.type==='peer-unavailable'?'Kode tidak ditemukan. Cek lagi, dan pastikan teman masih membuka halamannya.':'Sambungan gagal ('+(e.type||e.name)+'). Muat ulang halaman.');
-}
-
 async function host(){
   try{await camera()}catch(e){return camError(e)}
   const code=Math.random().toString(36).slice(2,8).toUpperCase().padEnd(6,'X');
-  peer=new Peer(PREFIX+code);
-  peer.on('open',()=>{$('roomCode').textContent=code;$('invite').hidden=false;say('Kirim link ke temanmu.')});
+  peer=new Peer(PREFIX+code,await peerOpts());
+  peer.on('open',()=>{$('roomCode').textContent=code;$('invite').hidden=false;say('Kirim link ke temanmu.');link('Menunggu teman. Tombol foto aktif setelah tersambung.');$('shoot').disabled=true});
   peer.on('connection',c=>{
     if(duo||pending)return c.on('open',()=>{c.send({t:'no'});setTimeout(()=>c.close(),500)});
-    pending=c;$('ask').hidden=false;
+    pending=c;$('ask').hidden=false;link('Teman menunggu. Tekan Terima.');$('ask').scrollIntoView({block:'center'});
   });
   peer.on('error',fail);
 }
 $('accept').onclick=()=>{
   $('ask').hidden=true;wire(pending);
-  send({t:'theme',v:theme});
   receive(peer.call(pending.peer,stream));pending=null;
 };
 $('reject').onclick=()=>{$('ask').hidden=true;pending.send({t:'no'});const c=pending;pending=null;setTimeout(()=>c.close(),500)};
@@ -252,25 +293,47 @@ async function join(){
   const code=$('code').value.trim().toUpperCase();
   if(code.length!==6)return say('Masukkan 6 huruf kode undangan.');
   try{await camera()}catch(e){return camError(e)}
-  isHost=false;peer=new Peer();
-  peer.on('open',()=>{wire(peer.connect(PREFIX+code));say('Menunggu diterima pembuat ruang...')});
+  isHost=false;peer=new Peer(await peerOpts());
+  ['shoot','timer','total','themes','useBg','bgFile'].forEach(id=>{const e=$(id);(e.closest('label')||e).hidden=true});
+  link('Menyambungkan ke ruang...');
+  peer.on('open',()=>{wire(peer.connect(PREFIX+code));link('Menunggu diterima pembuat ruang...')});
   peer.on('call',call=>{call.answer(stream);receive(call)});
   peer.on('error',fail);
 }
 
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
+function done(){render();$('result').hidden=false;$('result').scrollIntoView({behavior:'smooth'})}
+function count(v){$('count').textContent=v;send({t:'count',v})}
 async function run(timer,total){
-  if(busy)return;busy=true;$('shoot').disabled=true;shots=[];
+  if(busy)return;busy=true;$('shoot').disabled=true;shots=[];send({t:'new'});
   for(let n=0;n<total;n++){
-    for(let s=timer;s>0;s--){$('count').textContent=s;await wait(1000)}
-    $('count').textContent='';
+    for(let s=timer;s>0;s--){count(s);await wait(1000)}
+    count('');
     const c=document.createElement('canvas');c.width=1200;c.height=900;
     c.getContext('2d').drawImage(view,0,0);shots.push(c);
+    send({t:'shot',n,total,d:c.toDataURL('image/jpeg',.92)});
     await wait(700);
   }
-  busy=false;$('shoot').disabled=false;render();
-  $('result').hidden=false;$('result').scrollIntoView({behavior:'smooth'});
+  busy=false;$('shoot').disabled=false;done();
 }
+
+// geser orang
+let grab=null;
+const point=e=>{const r=view.getBoundingClientRect();return{x:(e.clientX-r.left)*1200/r.width,y:(e.clientY-r.top)*900/r.height}};
+const moved=()=>send({t:'pos',r:sel,q:pos[sel]});
+view.onpointerdown=e=>{
+  const p=point(e);
+  if(duo)sel=Math.abs(p.x-pos.h.x)<Math.abs(p.x-pos.g.x)?'h':'g';
+  grab={dx:pos[sel].x-p.x,dy:pos[sel].y-p.y};$('size').value=pos[sel].s;view.setPointerCapture(e.pointerId);
+};
+view.onpointermove=e=>{
+  if(!grab)return;const p=point(e),q=pos[sel];
+  q.x=Math.max(0,Math.min(1200,p.x+grab.dx));q.y=Math.max(500,Math.min(1300,p.y+grab.dy));moved();
+};
+view.onpointerup=view.onpointercancel=()=>grab=null;
+$('size').oninput=()=>{pos[sel].s=+$('size').value;moved()};
+$('front').onclick=()=>{top=top==='g'?'h':'g';if(isHost)state();else say('Urutan depan/belakang diatur oleh pembuat ruang.')};
+$('useBg').onchange=state;
 
 function render(){
   if(!shots.length)return;
@@ -294,10 +357,10 @@ function render(){
 $('create').onclick=host;
 $('join').onclick=join;
 $('solo').onclick=()=>camera().catch(camError);
-$('shoot').onclick=()=>{const timer=+$('timer').value,total=+$('total').value;send({t:'shoot',timer,total});run(timer,total)};
+$('shoot').onclick=()=>run(+$('timer').value,+$('total').value);
 for(const k in THEMES){
   const b=document.createElement('button');b.dataset.k=k;b.textContent=(THEMES[k][3][0]||'📷')+' '+THEMES[k][0];
-  b.onclick=()=>{bgImg=null;$('bgFile').value='';setTheme(k);send({t:'theme',v:k})};
+  b.onclick=()=>{bgImg=null;$('bgFile').value='';setTheme(k);state()};
   $('themes').append(b);
 }
 setTheme('aniv');
@@ -312,7 +375,7 @@ $('copy').onclick=()=>{
 };
 $('save').onclick=()=>{const a=document.createElement('a');a.download='duafoto.png';a.href=$('strip').toDataURL('image/png');a.click()};
 const q=new URLSearchParams(location.search).get('ruang');
-if(q){$('code').value=q;say('Tekan Gabung untuk masuk ke ruang temanmu.')}
+if(q){$('code').value=q;join()}
 </script>
 </body>
 </html>
