@@ -272,6 +272,10 @@ function receive(call){
   });
   call.on('close',lost);
 }
+function fail(e){
+  link(e.type==='peer-unavailable'?'Kode tidak ditemukan. Pastikan pembuat ruang masih membuka halamannya, lalu minta link baru.':'Sambungan gagal ('+(e.type||e.name)+'). Muat ulang halaman.');
+}
+
 async function host(){
   try{await camera()}catch(e){return camError(e)}
   const code=Math.random().toString(36).slice(2,8).toUpperCase().padEnd(6,'X');
